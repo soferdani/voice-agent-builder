@@ -1,36 +1,46 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Voice Agent Builder
 
-## Getting Started
+Home assignment for Alta — a platform where you chat with an **AI builder** that creates and edits a **voice AI assistant** in natural language. The generated assistant can call leads, qualify them (need / budget / timeline / decision-maker), and book meetings.
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```
+┌────────────┐   chat    ┌─────────────────┐  REST   ┌─────────┐
+│  Next.js   │──────────▶│  Builder agent   │────────▶│  Vapi   │
+│  two-pane  │           │ (Claude via      │ create/ │ voice   │
+│  UI        │◀──────────│  OpenRouter,     │ update/ │ platform│
+│            │  state    │  tool-calling)   │ call    │         │
+└────────────┘  polling  └─────────────────┘         └────┬────┘
+      ▲                                                    │
+      │        canonical spec + leads + call log           │ post-call
+      └──────────────  data/state.json  ◀──────────────────┘ analysis
+                                                  (qualification, summary)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- **Builder agent** (`app/api/chat/route.ts`): LLM with tools — `create_voice_assistant`, `update_voice_assistant`, `list_leads`, `call_lead`. It writes the voice agent's system prompt itself; edits replace the full canonical spec.
+- **Voice agent**: hosted on Vapi. Qualification is extracted by Vapi's post-call `analysisPlan` (structured data schema) — no public webhook needed for local dev.
+- **State** (`data/state.json`): single source of truth — assistant spec, leads, call log. The UI polls `/api/state`, which also refreshes live call statuses from Vapi.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Setup
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. `npm install`
+2. Fill `.env.local` (see the placeholders in the file):
+   - Vapi private + public keys (dashboard.vapi.ai)
+   - OpenRouter API key (builder agent)
+   - `VAPI_PHONE_NUMBER_ID` — optional, only for real outbound calls (create a free US number in Vapi → Phone Numbers)
+3. `npm run dev` → http://localhost:3000
 
-## Learn More
+## Demo flow
 
-To learn more about Next.js, take a look at the following resources:
+1. Describe the agent in the left chat (there's a one-click example prompt).
+2. Watch the config appear in the right panel; ask for edits in plain language.
+3. Test with **Web call** (in-browser, free — no phone number required).
+4. Press **Call** on a lead for a real outbound phone call (needs a Vapi number).
+5. When the call ends, qualification chips + summary + transcript appear in the Calls section, and the lead's status updates (qualified / not qualified / meeting booked).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Key trade-offs
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Managed voice platform (Vapi) over a raw Twilio + STT + LLM + TTS pipeline** — sub-second latency, barge-in and telephony are solved problems; 3 days is better spent on the builder UX.
+- **Tool-calling builder over a form/one-shot generator** — the assignment asks for *editing* via natural language; a canonical spec that the builder rewrites makes edits trivial and auditable.
+- **Post-call structured analysis over in-call webhooks** — works with zero public infrastructure; the trade is qualification arrives ~30s after the call instead of live.
+- **JSON file state over a database** — right-sized for a demo; the store interface is 3 functions and swaps to Postgres trivially.
